@@ -8,18 +8,15 @@
   const store = window.WalleTaskStore;
   if (!store) return;
 
-  const pipeline = [
-    ['demonstrations', '01', 'Robot demonstrations', 'Recordings, camera views and robot state'],
-    ['analysis', '02', 'Action sequences + analysis', 'Select a demonstrated path to inspect its phase evidence'],
-    ['graph', '04', 'Situation graph construction', 'Timeline alignment · phase merging · branch generation'],
-    ['localization', '04', 'Learning Localization and Binding Skills', 'Prepare executable phase materials']
-  ];
   let selectedPhase = 0;
+  const phaseDuration = 1000;
+  let selectedControlPhase = 0;
   let selectedPathIndex = 0;
   let selectedEventIndex = 0;
-  let playing = true;
-  let currentStage = 'demonstrations';
-  let animationFrame;
+  let playing = false;
+  let walkthrough, activateGraphTab, mergeView, branchView;
+  let graphStep = 0, graphHeld = false;
+  let localizationCursor = 0, localizationAdvance = false, localizationHeld = false;
   let syncDemoPlayback = () => {};
   let segmentationEvents = [];
   const taskRecordings = {
@@ -63,9 +60,13 @@
     const all = allPhases(task);
     const path = selectedPath(task);
     if (!path || !task.graph || !Array.isArray(task.graph.nodes)) return all;
-    const ids = new Set(task.graph.nodes.filter(node => node.kind !== 'state' && Array.isArray(node.paths) && node.paths.includes(path.id)).map(node => Number(node.phase)));
-    return all.filter(phase => ids.has(Number(phase.id)) || phase.kind === 'home' && ids.has(Number(phase.id)));
+    const orderedIds = [...new Set(task.graph.nodes
+      .filter(node => node.kind === 'action' && node.paths?.includes(path.id))
+      .sort((a, b) => Number(a.level ?? a.phase) - Number(b.level ?? b.phase))
+      .map(node => Number(node.phase)))];
+    return orderedIds.map(id => all.find(phase => Number(phase.id) === id)).filter(Boolean);
   };
+  const analysisPhases = task => phases(task).filter(phase => phase.kind !== 'home');
   const recordingForTask = task => {
     const recording = taskRecordings[task.id];
     const path = selectedPath(task);
@@ -104,44 +105,24 @@
     const main = phase.media && (phase.media.main || phase.media.reference || phase.media.poster) || '';
     return [{label: 'Reference', src: main}, {label: 'Reference', src: main}, {label: 'Reference', src: main}];
   };
-  const phaseAt = task => allPhases(task).find(phase => Number(phase.id) === Number(selectedPhase)) || phases(task)[0] || allPhases(task)[0];
-  const stageTargets = { demonstrations: '#demo-module', analysis: '#parsing-module', graph: '#learning-graph-preview', localization: '#skills-module' };
+  const phaseAt = task => allPhases(task).find(phase => Number(phase.id) === Number(selectedControlPhase)) || phases(task)[0] || allPhases(task)[0];
+  function graphStageStart(key) {
+    if (key === 'timeline') return 0;
+    const columns = new Set([...document.querySelectorAll('#graph-tab-timeline [data-timeline-phase]')].map(event => event.dataset.timelineColumn)).size;
+    return columns + (key === 'branch' ? mergeView?.count || 1 : 0);
+  }
 
-  function stageRail(task) {
-    document.querySelectorAll('#learning-stage-rail,#learning-graph-preview,#learning-graph-result').forEach(node => node.remove());
+  function seekGraphStage(key, {held, index}) {
+    graphStep = graphStageStart(key) + index;
+    graphHeld = held;
+    walkthrough.restart('graph');
+  }
+
+  function renderGraphModules(task) {
+    mergeView?.destroy();
+    branchView?.destroy();
+    document.querySelectorAll('#learning-graph-preview,#learning-graph-result').forEach(node => node.remove());
     renderGraphPreview(task);
-    focusStage(currentStage);
-  }
-
-  function stageText(task, id) {
-    const ps = phases(task);
-    const objectNames = [...new Set(ps.map(p => [p.target, p.part].filter(Boolean).join(' · ')).filter(Boolean))];
-    const methods = [...new Set(ps.map(method))];
-    const pathCount = task.graph && task.graph.paths && task.graph.paths.length || task.summary && task.summary.pathCount || 1;
-    const map = {
-      demonstrations: 'The selected task contains ' + (task.demos && task.demos.length || pathCount) + ' representative demonstration views and ' + ps.length + ' accepted phase records.',
-      analysis: 'Recorded gripper events and their phase evidence are shown together. Select a sequence to inspect the corresponding summary, images and detailed contract for ' + (objectNames.slice(0, 4).join(', ') || 'the demonstrated objects') + '.',
-      graph: 'The graph stage aligns ' + pathCount + ' demonstrated path' + (pathCount === 1 ? '' : 's') + ', merges compatible phase contracts, and keeps the observed branch conditions explicit.',
-      localization: 'Control material is selected per phase; ' + ps.filter(p => p.kind !== 'home').length + ' operation phases carry executable decisions.',
-      validation: 'Accepted phase materials are routed to ' + (methods.filter(name => name !== 'Home').join(' / ') || 'the execution policy') + '; Home phases remain explicit.'
-    };
-    return map[id] || '';
-  }
-
-  function renderStageDetail(task) {
-    const detail = $('#learning-stage-detail');
-    if (!detail) return;
-    const row = pipeline.find(item => item[0] === currentStage) || pipeline[0];
-    detail.innerHTML = '<span class="learning-stage-detail-kicker">STAGE ' + row[1] + ' · ' + esc(row[2]) +
-      '</span><p>' + esc(stageText(task, row[0])) + '</p><span class="learning-stage-detail-output">Output: ' +
-      esc(row[3]) + '</span>';
-  }
-
-  function focusStage(stage) {
-    Object.entries(stageTargets).forEach(([id, selector]) => {
-      const node = $(selector);
-      if (node) node.classList.toggle('learning-stage-focus', id === stage);
-    });
   }
 
   function renderGraphPreview(task) {
@@ -154,41 +135,25 @@
     const actions = nodes.filter(node => node.kind === 'action');
     const phases = allPhases(task);
     const phaseCount = phases.length;
-    const branchCount = Array.isArray(graph.branches) ? graph.branches.length : 0;
+    const decisions = (window.WALLE_SITUATION_DETAILS?.[task.id]?.decisions || []).filter(d => d.alternatives.length > 1);
+    const branchCount = decisions.reduce((total, decision) => total + decision.alternatives.length, 0);
     const phaseById = new Map(phases.map(phase => [Number(phase.id), phase]));
-    const pathById = new Map(paths.map(path => [path.id, path]));
     const pathActions = path => actions.filter(node => Array.isArray(node.paths) && node.paths.includes(path.id)).sort((a, b) => Number(a.level ?? a.phase ?? 0) - Number(b.level ?? b.phase ?? 0) || Number(a.phase ?? 0) - Number(b.phase ?? 0));
-    const pathStates = path => states.filter(node => Array.isArray(node.paths) && node.paths.includes(path.id)).sort((a, b) => Number(a.level ?? a.phase ?? 0) - Number(b.level ?? b.phase ?? 0));
-    const maxLevel = Math.max(0, ...nodes.map(node => Number(node.level ?? node.phase ?? 0)));
-    const pathTitle = (path, index) => 'Path ' + (index + 1) + (path.episode != null ? ' · Episode ' + path.episode : ' · Recorded path');
-    const actionKind = phase => phase && phase.kind === 'home' ? 'home' : phase && phase.operation === 'placement' ? 'placement' : phase && phase.operation === 'acquisition' ? 'acquisition' : 'execution';
+    const timelineLevels = [...new Set(actions.map(node => Number(node.level ?? node.phase ?? 0)))].sort((a, b) => a - b);
+    const timelineColumns = Math.max(1, timelineLevels.length);
+    const timelineAxis = timelineLevels.map((_, index) => '<span data-timeline-column="' + (index + 1) + '">T' + String(index + 1).padStart(2, '0') + '</span>').join('');
     const timelineRows = paths.map((path, index) => {
-      const routeActions = pathActions(path);
-      const routeStates = pathStates(path);
-      const statesByPhase = new Map(routeStates.map(state => [Number(state.phase), state]));
-      const events = routeActions.map((node, eventIndex) => {
+      const events = pathActions(path).map((node, eventIndex) => {
+        const column = timelineLevels.indexOf(Number(node.level ?? node.phase ?? 0)) + 1;
         const phase = phaseById.get(Number(node.phase));
-        const state = statesByPhase.get(Number(node.phase));
-        const level = Number(node.level ?? node.phase ?? eventIndex);
-        const frame = state && state.frame != null ? 'Frame ' + state.frame : 'T' + String(eventIndex + 1).padStart(2, '0');
-        return '<article class="graph-timeline-event kind-' + actionKind(phase) + '" style="--timeline-column:' + (level + 1) + '" title="' + esc(node.label || phaseName(phase || {})) + '"><b>P' + String(node.phase ?? '').padStart(2, '0') + '</b><strong>' + esc(phase ? phaseName(phase) : node.label || 'Recorded action') + '</strong><small>' + esc(frame) + '</small></article>';
+        const label = phase?.kind === 'home' ? 'Return home' : ({acquisition: 'Grasp', placement: 'Place', execution: 'Execute', move: 'Move'}[phase?.operation] || phase?.operation || 'Action');
+        const target = phase?.kind === 'home' ? '' : phase?.target || node.label || '';
+        const description = 'P' + String(node.phase ?? '').padStart(2, '0') + ' · ' + label + (target ? ' · ' + target : '') + (phase?.prompt ? ' — ' + phase.prompt : '');
+        return '<article class="graph-timeline-event' + (phase?.kind === 'home' ? ' kind-home' : '') + '" tabindex="0" data-timeline-phase="' + node.phase + '" data-timeline-index="' + eventIndex + '" data-timeline-column="' + column + '" style="--timeline-column:' + column + '" title="' + esc(description) + '" aria-label="' + esc(description) + '"><b>P' + String(node.phase ?? '').padStart(2, '0') + '</b><strong>' + esc(label) + '</strong><small>' + esc(target) + '</small></article>';
       }).join('');
-      return '<article class="graph-timeline-row"><header><strong>' + esc(pathTitle(path, index)) + '</strong><small>' + esc(path.sequenceKey || routeActions.map(node => phaseName(phaseById.get(Number(node.phase)) || {})).join(' → ')) + '</small></header><div class="graph-timeline-track" style="--timeline-columns:' + (maxLevel + 1) + '"><span class="graph-timeline-start">start</span>' + events + '<span class="graph-timeline-end">end</span></div></article>';
+      return '<article class="graph-timeline-row"><header>Sequence ' + (index + 1) + '</header><div class="graph-timeline-track">' + events + '</div></article>';
     }).join('');
-    const timelineAxis = Array.from({length: maxLevel + 1}, (_, tick) => '<span style="grid-column:' + (tick + 1) + '">T' + String(tick + 1).padStart(2, '0') + '</span>').join('');
-    const mergeCards = phases.map(phase => {
-      const sources = actions.filter(node => Number(node.phase) === Number(phase.id));
-      const sourcePathIds = [...new Set(sources.flatMap(node => node.paths || []))];
-      const sourcePaths = sourcePathIds.map(id => pathById.get(id)).filter(Boolean);
-      const reason = sources.length > 1 ? 'Shared phase across ' + sourcePaths.length + ' demonstrated paths.' : 'Retained from one demonstrated phase.';
-      const sourceLabels = sourcePaths.length ? sourcePaths.map(path => '<span>' + esc(pathTitle(path, paths.indexOf(path))) + '</span>').join('') : '<span>No action source</span>';
-      return '<article class="graph-merge-card"><div class="graph-merge-card-head"><span>P' + String(phase.id).padStart(2, '0') + '</span><strong>' + esc(phaseName(phase)) + '</strong><em>' + esc(method(phase)) + '</em></div><p>' + esc(reason) + '</p><div class="graph-merge-sources"><b>Sources</b>' + sourceLabels + '</div></article>';
-    }).join('');
-    const branchCards = (graph.branches || []).map((branch, index) => {
-      const target = phaseById.get(Number(branch.target));
-      const branchPaths = (branch.path || []).map(id => pathById.get(id)).filter(Boolean).map(path => pathTitle(path, paths.indexOf(path))).join(' · ');
-      return '<article class="graph-branch-card"><div class="graph-branch-card-head"><span>B' + String(index + 1).padStart(2, '0') + '</span><strong>' + esc(target ? 'Enters P' + String(target.id).padStart(2, '0') + ' · ' + phaseName(target) : 'Observed alternative') + '</strong></div><p>' + esc(branch.description || 'Observed alternative condition') + '</p><small>' + esc(branchPaths || 'Recorded route') + '</small></article>';
-    }).join('');
+
     const empty = text => '<div class="graph-tab-empty">' + esc(text) + '</div>';
     const graphPanel = document.createElement('section');
     graphPanel.id = 'learning-graph-preview';
@@ -197,24 +162,33 @@
     graphPanel.innerHTML =
       '<div class="learning-graph-heading"><div><span class="module-kicker">03 / SITUATION GRAPH</span><h3>Situation graph construction</h3></div></div>' +
       '<div class="learning-graph-body">' +
-      '<div class="graph-tabs" role="tablist" aria-label="Situation graph construction stages"><button type="button" role="tab" aria-selected="true" aria-controls="graph-tab-timeline" data-graph-tab="timeline"><b>01</b><span>Timeline alignment</span><small>Align demonstrated paths</small></button><button type="button" role="tab" aria-selected="false" aria-controls="graph-tab-merge" data-graph-tab="merge"><b>02</b><span>Phase merging</span><small>Build shared phases</small></button><button type="button" role="tab" aria-selected="false" aria-controls="graph-tab-branch" data-graph-tab="branch"><b>03</b><span>Branch generation</span><small>Keep alternatives explicit</small></button></div>' +
-      '<div class="graph-tab-panels"><section id="graph-tab-timeline" class="graph-tab-panel" data-graph-panel="timeline" role="tabpanel"><div class="graph-tab-panel-heading"><div><span class="module-kicker">TIMELINE ALIGNMENT</span><h4>One shared time axis for every demonstrated path</h4><p>All action sequences share one axis; each row preserves its demonstrated order.</p></div></div><div class="graph-timeline-chart" style="--timeline-columns:' + (maxLevel + 1) + '"><div class="graph-timeline-axis" style="--timeline-columns:' + (maxLevel + 1) + '">' + timelineAxis + '</div>' + (timelineRows || empty('No demonstrated paths')) + '</div></section>' +
-      '<section id="graph-tab-merge" class="graph-tab-panel" data-graph-panel="merge" role="tabpanel" hidden><div class="graph-tab-panel-heading"><div><span class="module-kicker">PHASE MERGING</span><h4>Shared phases and their demonstrated sources</h4><p>Each phase shows which paths contribute evidence and why it remains one phase.</p></div><span class="graph-tab-count">' + phaseCount + ' phases</span></div><div class="graph-merge-grid">' + (mergeCards || empty('No phase records')) + '</div></section>' +
-      '<section id="graph-tab-branch" class="graph-tab-panel" data-graph-panel="branch" role="tabpanel" hidden><div class="graph-tab-panel-heading"><div><span class="module-kicker">BRANCH GENERATION</span><h4>Observed conditions select a demonstrated route</h4><p>Branches remain explicit so the agent can choose among valid paths from the current state.</p></div><span class="graph-tab-count">' + branchCount + ' conditions</span></div><div class="graph-branch-grid">' + (branchCards || empty('Single route · no branch condition recorded')) + '</div></section></div>' +
-      '<div class="graph-processing-output"><div><span class="module-kicker">OUTPUT</span><strong>Situation graph</strong></div><div class="graph-processing-output-stats"><span><strong>' + phaseCount + '</strong><small>phases</small></span><span><strong>' + states.length + '</strong><small>states</small></span><span><strong>' + branchCount + '</strong><small>branches</small></span></div></div></div>';
+      '<div class="graph-tabs" role="tablist" aria-label="Situation graph construction stages"><button type="button" role="tab" aria-selected="true" aria-controls="graph-tab-timeline" data-graph-tab="timeline"><b>01</b><span>Timeline alignment</span><small>Align demonstrated paths</small></button><button type="button" role="tab" aria-selected="false" aria-controls="graph-tab-merge" data-graph-tab="merge"><b>02</b><span>Phase merging</span><small>Build shared phases</small></button><button type="button" role="tab" aria-selected="false" aria-controls="graph-tab-branch" data-graph-tab="branch"><b>03</b><span>Branch classification</span><small>Observe and choose a route</small></button></div>' +
+      '<div class="graph-tab-panels"><section id="graph-tab-timeline" class="graph-tab-panel" data-graph-panel="timeline" role="tabpanel"><span class="timeline-playback-position"></span><div class="graph-timeline-viewport" tabindex="0" role="region" aria-label="Aligned sequences; scroll horizontally"><div class="graph-timeline-chart" style="--timeline-columns:' + timelineColumns + '"><div class="graph-timeline-axis">' + timelineAxis + '</div>' + (timelineRows || empty('No demonstrated paths')) + '</div></div></section>' +
+      '<section id="graph-tab-merge" class="graph-tab-panel" data-graph-panel="merge" role="tabpanel" hidden><div class="merge-view"></div></section>' +
+      '<section id="graph-tab-branch" class="graph-tab-panel" data-graph-panel="branch" role="tabpanel" hidden><div class="branch-view"></div></section></div>' +
+      '<div class="graph-processing-output"><div><span class="module-kicker">OUTPUT → 04</span><strong>Situation graph</strong><small>Used below to learn localization and bind skills.</small></div><div class="graph-processing-output-stats"><span><strong>' + phaseCount + '</strong><small>phases</small></span><span><strong>' + states.length + '</strong><small>states</small></span><span><strong>' + branchCount + '</strong><small>branches</small></span></div></div></div>';
     const skillsModule = $('#skills-module');
     if (skillsModule && skillsModule.parentElement === board) board.insertBefore(graphPanel, skillsModule);
     else board.appendChild(graphPanel);
+    mergeView = window.WalleMerging.create(graphPanel.querySelector('.merge-view'), task, selection => seekGraphStage('merge', selection));
+    branchView = window.WalleBranching.create(graphPanel.querySelector('.branch-view'), task, selection => seekGraphStage('branch', selection));
     const resultPanel = document.createElement('section');
     resultPanel.id = 'learning-graph-result';
     resultPanel.className = 'learning-graph-result';
     resultPanel.setAttribute('aria-label', 'Clickable Situation graph result');
-    resultPanel.innerHTML = '<div class="graph-result-heading"><div><span class="module-kicker">SITUATION GRAPH RESULT</span><h3>Click a phase to inspect its localization material</h3></div><div class="graph-result-legend"><span><i class="graph-legend-action"></i>operation / home</span><span><i class="graph-legend-branch"></i>branch</span></div></div><div class="graph-svg-scroll"><div class="graph-svg-host">' + situationGraphSvg(task, phaseById) + '</div></div>';
-    if (skillsModule && skillsModule.parentElement === board) board.insertBefore(resultPanel, skillsModule);
-    else board.appendChild(resultPanel);
+    skillsModule.querySelector('.control-section-meta .localization-phase-count').textContent = actions.length + ' actions';
+    resultPanel.innerHTML = '<div class="graph-svg-scroll" tabindex="0" role="region" aria-label="Phase graph"><div class="graph-svg-host">' + situationGraphSvg(task, phaseById) + '</div></div><p class="localization-graph-note">Choose an action to explore its learning evidence.</p>';
+    let workspace = skillsModule.querySelector('.localization-workspace');
+    if (!workspace) {
+      workspace = document.createElement('div');
+      workspace.className = 'localization-workspace';
+      skillsModule.appendChild(workspace);
+      workspace.appendChild($('#control-overview'));
+    }
+    workspace.prepend(resultPanel);
     const tabs = graphPanel.querySelectorAll('[data-graph-tab]');
     const panels = graphPanel.querySelectorAll('[data-graph-panel]');
-    const activateTab = key => {
+    const activateTab = (key, {animate = true} = {}) => {
       const changed = graphPanel.querySelector('[data-graph-tab][aria-selected=true]')?.dataset.graphTab !== key;
       tabs.forEach(tab => {
         const active = tab.dataset.graphTab === key;
@@ -222,20 +196,36 @@
         tab.tabIndex = active ? 0 : -1;
       });
       panels.forEach(panel => { panel.hidden = panel.dataset.graphPanel !== key; });
-      if (changed) window.WalleMotion.enter(graphPanel.querySelector('[data-graph-panel="' + key + '"]'), graphPanel);
+      const activeTab = graphPanel.querySelector('[data-graph-tab][aria-selected=true]');
+      const tabBar = activeTab.parentElement;
+      const a = activeTab.getBoundingClientRect(), b = tabBar.getBoundingClientRect();
+      if (a.left < b.left || a.right > b.right) tabBar.scrollLeft += a.left - b.left - (b.width - a.width) / 2;
+      if (changed) window.WalleMotion.enter(animate ? graphPanel.querySelector('[data-graph-panel="' + key + '"]') : null, graphPanel);
+    };
+    const selectTab = key => {
+      activateTab(key);
+      graphStep = graphStageStart(key);
+      graphHeld = false;
+      mergeView?.start?.();
+      branchView?.start?.();
+      walkthrough.restart('graph');
     };
     tabs.forEach(tab => {
-      tab.addEventListener('click', () => activateTab(tab.dataset.graphTab));
+      tab.addEventListener('click', () => selectTab(tab.dataset.graphTab));
       tab.addEventListener('keydown', event => {
         if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
         event.preventDefault();
         const list = [...tabs], index = list.indexOf(tab), next = event.key === 'ArrowRight' ? (index + 1) % list.length : (index - 1 + list.length) % list.length;
         list[next].focus({preventScroll: true});
-        activateTab(list[next].dataset.graphTab);
+        selectTab(list[next].dataset.graphTab);
       });
     });
+    activateGraphTab = activateTab;
     activateTab('timeline');
-    resultPanel.querySelectorAll('[data-graph-node]').forEach(node => node.addEventListener('click', () => selectGraphNode(task, node.dataset.graphNode)));
+    resultPanel.querySelectorAll('[data-graph-node]').forEach(node => {
+      node.addEventListener('click', () => selectGraphNode(task, node.dataset.graphNode));
+      node.addEventListener('keydown', event => {if (['Enter', ' '].includes(event.key)) {event.preventDefault();selectGraphNode(task, node.dataset.graphNode);}});
+    });
     updateGraphSelection();
   }
 
@@ -245,92 +235,85 @@
   }
 
   function situationGraphSvg(task, phaseById) {
-    const graph = task.graph || {};
-    const allNodes = Array.isArray(graph.nodes) ? graph.nodes.slice() : [];
-    const nodes = allNodes.filter(node => node.kind === 'action');
+    const nodes = task.graph?.nodes || [], edges = task.graph?.edges || [];
     if (!nodes.length) return '<div class="graph-empty">No Situation graph available</div>';
-    const visibleIds = new Set(nodes.map(node => node.id));
-    const graphEdges = [];
-    const edgeKeys = new Set();
-    const placementNodes = nodes.filter(node => phaseById.get(Number(node.phase))?.operation === 'placement');
-    const placementLevel = placementNodes.length > 1 ? Math.max(...placementNodes.map(node => Number(node.level ?? node.phase ?? 0))) : null;
-    const addEdge = (source, target, branch = false) => {
-      if (!visibleIds.has(source) || !visibleIds.has(target) || source === target) return;
-      const key = source + '>' + target;
-      if (edgeKeys.has(key)) return;
-      edgeKeys.add(key);
-      graphEdges.push({source, target, branch});
-    };
-    (graph.edges || []).forEach(edge => addEdge(edge.source, edge.target, Boolean(edge.branch)));
-    (graph.paths || []).forEach(path => {
-      nodes.filter(node => Array.isArray(node.paths) && node.paths.includes(path.id))
-        .sort((a, b) => Number(a.level ?? a.phase ?? 0) - Number(b.level ?? b.phase ?? 0))
-        .forEach((node, index, sequence) => index && addEdge(sequence[index - 1].id, node.id));
+    const levels = [...new Set(nodes.map(n => Number(n.level || 0)))].sort((a,b) => a-b);
+    const rows = levels.map(level => nodes.filter(n => Number(n.level || 0) === level));
+    const lanes = Math.max(...rows.map(row => row.length));
+    const height = Math.max(144, lanes * 80 + 48), positions = new Map();
+    let x = 24;
+    rows.forEach((row, column) => {
+      const width = row.some(n => n.kind === 'action') ? 132 : 28;
+      row.forEach((node,i) => {
+        const cy = height/2 + (i-(row.length-1)/2)*80;
+        const h = node.kind === 'action' ? 54 : 28;
+        positions.set(node.id, {x, width, cx:x+width/2, y:cy-h/2, cy, column});
+      });
+      x += width + 28;
     });
-    const byLevel = new Map();
-    nodes.forEach((node, index) => {
-      const baseLevel = Number.isFinite(Number(node.level)) ? Number(node.level) : Number(node.phase || 0);
-      const level = placementLevel != null && placementNodes.includes(node) ? placementLevel : baseLevel;
-      if (!byLevel.has(level)) byLevel.set(level, []);
-      byLevel.get(level).push({...node, _level: level, _order: index});
-    });
-    const levels = [...byLevel.keys()].sort((a, b) => a - b);
-    const nodeWidth = 174, nodeHeight = 72, columnGap = 30, rowGap = 15, marginX = 21, marginY = 21;
-    const positions = new Map();
-    let maxRows = 1;
-    levels.forEach((level, column) => {
-      const list = byLevel.get(level).sort((a, b) => Number(a.phase ?? 0) - Number(b.phase ?? 0) || a._order - b._order);
-      maxRows = Math.max(maxRows, list.length);
-      list.forEach((node, row) => positions.set(node.id, {
-        x: marginX + column * (nodeWidth + columnGap),
-        y: marginY + row * (nodeHeight + rowGap),
-        w: node.kind === 'state' ? 50 : nodeWidth,
-        cx: marginX + column * (nodeWidth + columnGap) + nodeWidth / 2,
-        cy: marginY + row * (nodeHeight + rowGap) + nodeHeight / 2
-      }));
-    });
-    const width = marginX * 2 + levels.length * nodeWidth + Math.max(0, levels.length - 1) * columnGap;
-    const height = marginY * 2 + maxRows * nodeHeight + Math.max(0, maxRows - 1) * rowGap;
-    const edgeMarkup = graphEdges.map(edge => {
-      const source = positions.get(edge.source), target = positions.get(edge.target);
-      if (!source || !target) return '';
-      const x1 = source.x + source.w, y1 = source.cy, x2 = target.x, y2 = target.cy;
-      const bend = Math.max(x1 + 12, (x1 + x2) / 2);
-      return '<path class="graph-svg-edge ' + (edge.branch ? 'branch' : '') + '" d="M' + x1 + ' ' + y1 + ' C' + bend + ' ' + y1 + ',' + bend + ' ' + y2 + ',' + (x2 - 4) + ' ' + y2 + '"/>';
+    const width = x;
+    const connections = edges.map(edge => {
+      const a = positions.get(edge.source), b = positions.get(edge.target);
+      if (!a || !b) return '';
+      const start = a.x+a.width, end = b.x-4, mid = (start+end)/2;
+      const lane = a.cy < height/2 ? 10 : height-10;
+      const path = b.column-a.column > 1
+        ? 'M' + start + ',' + a.cy + ' C' + (start+16) + ',' + a.cy + ' ' + (start+16) + ',' + lane + ' ' + (start+28) + ',' + lane + ' L' + (end-20) + ',' + lane + ' Q' + (end-8) + ',' + lane + ' ' + (end-8) + ',' + b.cy + ' L' + end + ',' + b.cy
+        : 'M' + start + ',' + a.cy + ' C' + mid + ',' + a.cy + ' ' + mid + ',' + b.cy + ' ' + end + ',' + b.cy;
+      return '<path class="graph-svg-edge" data-edge-source="' + esc(edge.source) + '" data-edge-target="' + esc(edge.target) + '" d="' + path + '"/>';
     }).join('');
-    const nodeMarkup = nodes.map(node => {
-      const pos = positions.get(node.id);
-      if (!pos) return '';
-      const phase = phaseById.get(Number(node.phase));
-      const isHome = phase && phase.kind === 'home';
-      const title = svgText(phase ? phaseName(phase) : node.label || 'Phase', 18);
-      const detail = svgText(phase && phase.prompt || node.label || '', 23);
-      const phaseLabel = node.phase == null ? '' : 'P' + String(node.phase).padStart(2, '0');
-      const cls = 'graph-svg-node action' + (isHome ? ' home' : '');
-      return '<g class="' + cls + '" data-graph-node="' + esc(node.id) + '" tabindex="0" role="button" aria-label="' + esc(phaseLabel + ' ' + title) + '">' +
-        '<rect x="' + pos.x + '" y="' + pos.y + '" width="' + nodeWidth + '" height="' + nodeHeight + '" rx="9"></rect>' +
-        '<text class="graph-svg-phase" x="' + (pos.x + 14) + '" y="' + (pos.y + 24) + '">' + esc(phaseLabel || 'PHASE') + '</text>' +
-        '<text class="graph-svg-title" x="' + (pos.x + 14) + '" y="' + (pos.y + 46) + '">' + esc(title) + '</text>' +
-        '<text class="graph-svg-detail" x="' + (pos.x + 14) + '" y="' + (pos.y + 63) + '">' + esc(detail) + '</text></g>';
+    const markup = nodes.map(node => {
+      const pos = positions.get(node.id), phase = phaseById.get(Number(node.phase));
+      if (node.kind === 'state') return '<g class="graph-svg-node state" data-state-node="' + esc(node.id) + '"><title>' + esc(node.label || 'Observed state') + '</title><circle cx="' + pos.cx + '" cy="' + pos.cy + '" r="14"/><circle class="state-center" cx="' + pos.cx + '" cy="' + pos.cy + '" r="3"/></g>';
+      const name = phase?.kind === 'home' ? 'Return home' : ({acquisition:'Grasp',placement:'Place',execution:'Execute',move:'Move'}[phase?.operation] || phase?.operation || 'Action');
+      const title = phase?.kind === 'home' ? name : name + (phase?.target ? ' · ' + phase.target : '');
+      return '<g class="graph-svg-node action' + (phase?.kind === 'home' ? ' home' : '') + '" data-graph-node="' + esc(node.id) + '" data-phase-key="' + node.phase + '" tabindex="0" role="button" aria-label="P' + String(node.phase).padStart(2,'0') + ' ' + esc(title) + '"><title>' + esc(title + ' — ' + (phase?.prompt || node.label || '')) + '</title><rect x="' + (pos.cx-66) + '" y="' + pos.y + '" width="132" height="54" rx="8"/><text class="graph-svg-phase" text-anchor="middle" x="' + pos.cx + '" y="' + (pos.y+19) + '">P' + String(node.phase).padStart(2,'0') + '</text><text class="graph-svg-title" text-anchor="middle" x="' + pos.cx + '" y="' + (pos.y+38) + '">' + esc(svgText(title,21)) + '</text></g>';
     }).join('');
-    return '<svg class="situation-graph-svg" width="' + width + '" height="' + height + '" viewBox="0 0 ' + width + ' ' + height + '" role="img" aria-label="' + esc(task.name + ' Situation graph') + '"><defs><marker id="graph-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L8 4L0 8Z"></path></marker></defs><g class="graph-svg-edges">' + edgeMarkup + '</g><g class="graph-svg-nodes">' + nodeMarkup + '</g></svg>';
+    return '<svg class="situation-graph-svg" width="' + width + '" height="' + height + '" viewBox="0 0 ' + width + ' ' + height + '" role="group" aria-label="Learning phase graph"><defs><marker id="learning-phase-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#a4b7c6"/></marker></defs>' + connections + markup + '</svg>';
+  }
+
+  function localizationPages(task) {
+    const byId = new Map(allPhases(task).map(phase => [Number(phase.id), phase]));
+    const seen = new Set();
+    return (task.graph?.nodes || []).filter(n => n.kind === 'action')
+      .slice().sort((a,b) => Number(a.level || 0) - Number(b.level || 0))
+      .flatMap(node => {
+        const phase = byId.get(Number(node.phase));
+        if (!phase || seen.has(phase.id)) return [];
+        seen.add(phase.id);
+        return window.WalleLocalization.steps(task, phase).steps.map(([step]) => ({phase, step}));
+      });
+  }
+
+  function seekLocalization(step) {
+    const pages = localizationPages(store.current);
+    const index = pages.findIndex(page => Number(page.phase.id) === selectedControlPhase && (!step || page.step === step));
+    localizationCursor = Math.max(0, index);
+    localizationAdvance = false;
+    walkthrough.restart('localization');
   }
 
   function selectGraphNode(task, nodeId) {
     const node = task.graph && Array.isArray(task.graph.nodes) ? task.graph.nodes.find(item => item.id === nodeId) : null;
     if (!node || node.phase == null) return;
-    selectedPhase = Number(node.phase);
-    currentStage = 'localization';
+    selectedControlPhase = Number(node.phase);
+    localizationHeld = false;
     renderSkills(task);
-    renderStageDetail(task);
-    focusStage(currentStage);
     updateGraphSelection();
+    seekLocalization();
   }
 
   function updateGraphSelection() {
     document.querySelectorAll('#learning-graph-result [data-graph-node]').forEach(node => {
-      const phase = Number((node.getAttribute('aria-label') || '').match(/P(\d+)/)?.[1]);
-      node.classList.toggle('selected', Number.isFinite(phase) && phase === Number(selectedPhase));
+      const phase = Number(node.dataset.phaseKey);
+      const selected = Number.isFinite(phase) && phase === Number(selectedControlPhase);
+      node.classList.toggle('selected', selected);
+      node.setAttribute('aria-pressed', String(selected));
+      if (selected) {
+        const scroller = node.closest('.graph-svg-scroll');
+        const a = node.getBoundingClientRect(), b = scroller.getBoundingClientRect();
+        if (a.left < b.left + 20 || a.right > b.right - 20) scroller.scrollLeft += a.left - b.left - b.width/2 + a.width/2;
+      }
     });
   }
 
@@ -346,14 +329,13 @@
       if (video && !active) return '<img class="demo-inline-video" src="' + esc(poster || '') + '" alt="' + esc(alt) + '" loading="lazy">';
       return video
         ? '<video class="demo-inline-video" src="' + esc(cacheSrc) + '" ' +
-          (active ? 'data-demo-playing="true" autoplay loop ' : '') +
+          (active ? 'data-demo-playing="true" loop ' : '') +
           'muted playsinline preload="' + (active ? 'auto' : 'none') + '" poster="' + esc(poster || '') + '" aria-label="' + esc(alt) + '"></video>'
         : '<img class="demo-inline-video" src="' + esc(src) + '" alt="' + esc(alt) + '" loading="lazy">';
     };
     const syncPlayback = () => {
       host.querySelectorAll('.mini-episode').forEach(card => {
-        const rect = card.getBoundingClientRect();
-        const shouldPlay = playing && !document.body.classList.contains('motion-off') && card.classList.contains('focus') && !document.hidden && rect.bottom > 0 && rect.top < innerHeight;
+        const shouldPlay = playing && card.classList.contains('focus');
         card.querySelectorAll('video[data-demo-playing]').forEach(video => {
           video.muted = true;
           video.loop = true;
@@ -381,11 +363,15 @@
         card.dataset.position = position;
         card.classList.toggle('focus', active);
         card.setAttribute('aria-current', String(active));
-        card.querySelector('.episode-views').innerHTML = [
+        const viewsHost=card.querySelector('.episode-views');
+        const template=document.createElement('template');
+        template.innerHTML = [
           [views.left || poster, 'Left wrist demonstration', posters.left || poster],
           [views.main || demo.video || poster, 'Main camera demonstration', posters.main || poster],
           [views.right || poster, 'Right wrist demonstration', posters.right || poster]
         ].map(([src, alt, mediaPoster]) => '<figure>' + mediaMarkup(src, alt, active, mediaPoster) + '</figure>').join('');
+        // Replaying a task must retain its loaded video elements and buffers.
+        if(viewsHost.innerHTML!==template.innerHTML)viewsHost.replaceChildren(template.content);
         const meta = card.querySelector('.learning-demo-meta');
         if (meta) meta.textContent = (item.demos && item.demos.length || 0) + ' representative phase views · ' + allPhases(item).length + ' phases';
       });
@@ -503,17 +489,13 @@
     if (!event) return;
     selectedEventIndex = index;
     selectedPhase = phaseForSequenceEvent(task, event, index);
-    currentStage = 'analysis';
     updateSequenceSwitcher();
     document.querySelectorAll('#coarse-clips [data-coarse]').forEach((button, buttonIndex) => {
       const selected = buttonIndex === index;
       button.classList.toggle('selected', selected);
       button.setAttribute('aria-pressed', String(selected));
     });
-    renderSemantic(task);
-    renderSkills(task);
-    renderStageDetail(task);
-    focusStage(currentStage);
+    renderSemantic(task, {selectionOnly: true});
   }
 
   function selectActionPath(task, index) {
@@ -521,13 +503,9 @@
     selectedPathIndex = index;
     selectedEventIndex = 0;
     selectedPhase = 0;
-    currentStage = 'analysis';
     renderDemonstrations(task);
     renderSegmentation(task);
     renderSemantic(task);
-    renderSkills(task);
-    renderStageDetail(task);
-    focusStage(currentStage);
   }
 
   function eventIndexForPhase(task, phaseId) {
@@ -590,24 +568,24 @@
       String(phase.id).padStart(2, '0') + '</small>' + esc(target) + '</span></button>';
   }
 
-  function renderSemantic(task) {
-    const ps = phases(task);
+  function renderSemantic(task, {selectionOnly = false} = {}) {
+    const ps = analysisPhases(task);
     if (ps.length && !ps.some(phase => Number(phase.id) === Number(selectedPhase))) selectedPhase = Number(ps[0].id);
     const buttons = $('#semantic-phases');
-    if (buttons) buttons.innerHTML = ps.map(phase => {
+    if (buttons && !selectionOnly) buttons.innerHTML = ps.map(phase => {
       const eventIndex = segmentationEvents.findIndex((event, index) => phaseForSequenceEvent(task, event, index) === Number(phase.id));
       const event = eventIndex >= 0 ? segmentationEvents[eventIndex] : null;
-      const eventLabel = event ? event.label : (phase.kind === 'home' ? 'home' : 'phase evidence');
-      const eventKind = event ? event.kind : phase.kind === 'home' ? 'home' : 'move';
+      const eventLabel = event ? event.label : 'phase evidence';
+      const eventKind = event ? event.kind : 'move';
       const kindLabel = eventKind === 'combined' ? 'BIMANUAL' : String(eventKind || 'move').toUpperCase();
-      const timelineLabel = event ? 'T' + String(eventIndex + 1).padStart(2, '0') : 'HOME';
+      const timelineLabel = event ? 'T' + String(eventIndex + 1).padStart(2, '0') : 'PHASE';
       return '<button type="button" class="phase-map-card phase-map-' + esc(eventKind) + '" data-phase="' + phase.id + '" data-event-index="' + eventIndex + '" aria-pressed="' +
       (Number(phase.id) === Number(selectedPhase)) + '"><span class="phase-map-head"><small>P' +
       String(phase.id).padStart(2, '0') + '</small><span class="phase-map-kind">' + kindLabel + '</span></span><strong class="phase-map-title">' +
       esc(phaseName(phase)) + '</strong><span class="phase-map-action"><b>' + timelineLabel + '</b><span>' + esc(eventLabel) +
-      '</span></span></button>';}).join('');
+      '</span></span><i class="semantic-phase-progress" aria-hidden="true"></i></button>';}).join('');
     const preview = $('#semantic-preview');
-    if (preview) preview.innerHTML = ps.map(phase =>
+    if (preview && !selectionOnly) preview.innerHTML = ps.map(phase =>
       '<article class="semantic-video-card" data-preview-panel="' + phase.id + '" ' +
       (Number(phase.id) !== Number(selectedPhase) ? 'hidden' : '') +
       '><div class="phase-analysis-heading"><div><small>PHASE SUMMARY</small><h4>' + esc(phaseName(phase)) + '</h4></div><span>' + esc(method(phase)) + '</span></div><div class="phase-preview-prompt"><small>DETAILED ANALYSIS</small><p>' +
@@ -616,26 +594,147 @@
         esc(frame.src) + '" alt="' + esc(phaseName(phase) + ' · ' + frame.label) +
         '" loading="lazy"><figcaption>' + esc(frame.label) + '</figcaption></figure>').join('') +
       '</div><dl class="phase-analysis-facts"><div><dt>Target</dt><dd>' + esc([phase.target, phase.part].filter(Boolean).join(' · ') || 'Recorded task state') + '</dd></div><div><dt>Goal</dt><dd>' + esc(phase.goal || 'Completion evidence recorded in the phase contract') + '</dd></div><div><dt>Handoff</dt><dd>' + esc(Array.isArray(phase.handoff) ? phase.handoff.join(' · ') : phase.handoff || 'Next phase state') + '</dd></div></dl></article>').join('');
+    buttons?.querySelectorAll('[data-phase]').forEach(button => button.setAttribute('aria-pressed', String(Number(button.dataset.phase) === selectedPhase)));
+    preview?.querySelectorAll('[data-preview-panel]').forEach(panel => {panel.hidden = Number(panel.dataset.previewPanel) !== selectedPhase;});
     document.querySelectorAll('#coarse-clips [data-coarse]').forEach(button => {
       const index = Number(button.dataset.coarse);
       button.classList.toggle('selected', index === selectedEventIndex);
       button.setAttribute('aria-pressed', String(index === selectedEventIndex));
     });
     updateSequenceSwitcher();
-    document.querySelectorAll('#semantic-phases [data-phase]').forEach(button => button.addEventListener('click', () => {
+    if (!selectionOnly) document.querySelectorAll('#semantic-phases [data-phase]').forEach(button => button.addEventListener('click', () => {
       selectedPhase = Number(button.dataset.phase);
       selectedEventIndex = eventIndexForPhase(task, selectedPhase);
-      currentStage = 'analysis';
-      renderSemantic(task);
-      renderSkills(task);
-      renderStageDetail(task);
-      focusStage(currentStage);
+      renderSemantic(task, {selectionOnly: true});
     }));
-    updateGraphSelection();
   }
 
   function renderSkills(task) {
-    window.WalleLocalization.render(task, phaseAt(task));
+    const phase = phaseAt(task);
+    const first = window.WalleLocalization.steps(task, phase).steps[0]?.[0];
+    window.WalleLocalization.render(task, phase, {step:first});
+    const button = $('#skills-module [data-localization-play]');
+    if (button) {button.textContent = 'Pause'; button.setAttribute('aria-pressed', 'false');}
+  }
+
+  // Independent loops share only the section's visibility, not a playback queue.
+  function independentAnimationModules() {
+    const pulse = (animate, element, delay = 0) => animate(element,
+      [{boxShadow: 'inset 0 0 0 0 #48759900'}, {boxShadow: 'inset 0 0 0 2px #48759977'}, {boxShadow: 'inset 0 0 0 0 #48759900'}],
+      {duration: 1700, delay, easing: 'ease-in-out'});
+    return [
+      {
+        id: 'analysis', element: $('#parsing-module'),
+        run({element, cycle, animate}) {
+          const task = store.current;
+          // One clock owns the event reveal and its corresponding task-action analysis.
+          const buildSteps = () => analysisPhases(task).flatMap(phase => {
+            const events = segmentationEvents.flatMap((event, index) =>
+              phaseForSequenceEvent(task, event, index) === Number(phase.id) ? [index] : []);
+            return (events.length ? events : [-1]).map(eventIndex => ({phase: Number(phase.id), eventIndex}));
+          });
+          let steps = buildSteps();
+          if (!steps.length) return phaseDuration;
+          let current = steps.findIndex(step => step.phase === selectedPhase && step.eventIndex === selectedEventIndex);
+          if (current < 0) current = Math.max(0, steps.findIndex(step => step.phase === selectedPhase));
+          if (cycle > 0) {
+            if (current === steps.length - 1) {
+              const paths = taskPaths(task);
+              if (paths.length > 1) {
+                selectActionPath(task, (selectedPathIndex + 1) % paths.length);
+                steps = buildSteps();
+              }
+              current = 0;
+            } else current++;
+          }
+          if (!steps.length) return phaseDuration;
+          selectedPhase = steps[current].phase;
+          selectedEventIndex = steps[current].eventIndex;
+          renderSemantic(task, {selectionOnly: true});
+          const duration = phaseDuration;
+          const revealDuration = duration * .45;
+          const revealEvent = (target, eventIndex, axis) => {
+            const position = steps.findIndex(step => step.eventIndex === eventIndex);
+            if (position === current) {
+              animate(target, [{transform: 'scale' + axis + '(0)', opacity: 0},
+                {transform: 'scale' + axis + '(1)', opacity: 1}], {duration: revealDuration});
+            } else if (position > current) {
+              // Hold unrevealed events until the next shared tick, including pause/resume.
+              animate(target, [{opacity: 0}, {opacity: 0}], {duration: duration + 50});
+            }
+          };
+          element.querySelectorAll('#coarse-clips button').forEach((clip, index) => revealEvent(clip, index, 'X'));
+          element.querySelectorAll('#coarse-tracks svg').forEach(svg => {
+            svg.querySelectorAll('line').forEach((line, index) => revealEvent(line, index + 1, 'Y'));
+          });
+          const panel = element.querySelector('[data-preview-panel]:not([hidden])');
+          animate(panel, [{opacity: .3, transform: 'translateY(7px)'}, {opacity: 1, transform: 'translateY(0)'}], {duration: revealDuration});
+          animate(element.querySelector('[aria-pressed=true] .semantic-phase-progress'),
+            [{transform: 'scaleX(0)', opacity: 1}, {transform: 'scaleX(1)', opacity: 1}], {duration, easing: 'linear'});
+          return duration;
+        }
+      },
+      {
+        id: 'graph', element: $('#learning-graph-preview'), duration: 6000,
+        run({element, animate}) {
+          const timeline = element.querySelector('[data-graph-panel="timeline"]');
+          const events = [...timeline.querySelectorAll('[data-timeline-phase]')];
+          const columns = [...new Set(events.map(event => Number(event.dataset.timelineColumn)))].sort((a, b) => a - b);
+          const mergeCount = mergeView?.count || 1;
+          const branchCount = branchView?.count || 1;
+          const total = columns.length + mergeCount + branchCount;
+          const step = graphStep % total;
+          const tab = step < columns.length ? 'timeline' : step < columns.length + mergeCount ? 'merge' : 'branch';
+          activateGraphTab(tab, {animate: false});
+          const panel = element.querySelector('[data-graph-panel="' + tab + '"]');
+          if (graphHeld) return tab === 'merge' ? 3000 : 4000;
+          graphStep = (step + 1) % total;
+          if (tab === 'timeline') {
+            const duration = 500;
+            if (!columns.length) return duration;
+            const column = columns[step];
+            const chart = panel.querySelector('.graph-timeline-chart');
+            chart.dataset.activeColumn = String(column);
+            panel.querySelector('.timeline-playback-position').textContent = 'T' + String(column).padStart(2, '0') + ' / T' + String(columns.length).padStart(2, '0');
+            chart.querySelectorAll('[data-timeline-column]').forEach(item => {
+              const active = Number(item.dataset.timelineColumn) === column;
+              item.classList.toggle('is-current', active);
+              item.classList.toggle('is-upcoming', Number(item.dataset.timelineColumn) > column);
+              if (item.parentElement.classList.contains('graph-timeline-axis')) {
+                if (active) item.setAttribute('aria-current', 'step');
+                else item.removeAttribute('aria-current');
+              }
+            });
+            return duration;
+          } else if (tab === 'merge') {
+            mergeView?.run({animate, index: step - columns.length});
+            return 3000;
+          } else {
+            branchView?.run({animate, index: step - columns.length - mergeCount});
+            return 4000;
+          }
+        }
+      },
+      {
+        id: 'localization', element: $('#skills-module'), duration: 2000,
+        run({element, animate}) {
+          if (localizationHeld) return 2000;
+          const pages = localizationPages(store.current);
+          if (!pages.length) return 2000;
+          if (localizationAdvance) localizationCursor = (localizationCursor + 1) % pages.length;
+          const page = pages[localizationCursor % pages.length];
+          localizationAdvance = true;
+          selectedControlPhase = Number(page.phase.id);
+          const current = window.WalleLocalization.selection;
+          if (current.phaseKey !== store.current.id + ':' + page.phase.id || current.step !== page.step)
+            window.WalleLocalization.render(store.current, page.phase, {step:page.step, animate:false});
+          updateGraphSelection();
+          const result = element.querySelector('.localization-result-body');
+          animate(result, [{opacity:.5,transform:'translateY(4px)'},{opacity:1,transform:'translateY(0)'}], {duration:400});
+          return 2000;
+        }
+      }
+    ];
   }
 
   function updateLabels(task) {
@@ -663,77 +762,81 @@
     window.WalleBridges && window.WalleBridges.connect && window.WalleBridges.connect();
   }
 
-  function render(task) {
+  function render(task, {preservePath = false} = {}) {
     task = task || store.current;
     if (!task) return;
-    selectedPathIndex = 0;
+    if (!preservePath) selectedPathIndex = 0;
     selectedEventIndex = 0;
-    selectedPhase = Math.min(selectedPhase, Math.max(0, phases(task).length - 1));
-    currentStage = 'demonstrations';
+    selectedPhase = Number(analysisPhases(task)[0]?.id || 0);
+    selectedControlPhase = Number(allPhases(task)[0]?.id || 0);
+    graphStep = 0;
+    graphHeld = false;
+    localizationCursor = 0; localizationAdvance = false; localizationHeld = false;
     updateLabels(task);
-    stageRail(task);
+    renderGraphModules(task);
     renderDemonstrations(task);
     renderSegmentation(task);
     renderSemantic(task);
     renderSkills(task);
     connect();
-    updatePlaybackControls();
+    walkthrough.configure(independentAnimationModules());
   }
 
-  function animate(time) {
-    if (!playing) return;
-    document.body.classList.remove('learning-paused');
-    document.querySelectorAll('.canvas-flow-energy').forEach(path =>
-      path.style.strokeDashoffset = String(-time / 20));
-    animationFrame = requestAnimationFrame(animate);
-  }
-
-  const play = $('#play');
-  const motion = $('#motion');
-  function updatePlaybackControls() {
+  const play = $('#play'), motion = $('#motion');
+  function updatePlaybackControls(state = walkthrough?.state) {
+    if (!state) return;
+    playing = state.status === 'playing';
+    const root = $('#learning-card');
+    root.dataset.walkthroughState = state.status;
+    document.body.classList.toggle('learning-paused', !playing);
     if (play) {
-      play.textContent = playing ? '❚❚ Pause learning' : '▶ Play learning';
-      play.setAttribute('aria-label', playing ? 'Pause learning' : 'Play learning');
-      play.setAttribute('aria-pressed', String(playing));
+      play.textContent = state.enabled ? '❚❚ Pause animations' : '▶ Resume animations';
+      play.setAttribute('aria-label', state.enabled ? 'Pause learning animations' : 'Resume learning animations');
+      play.setAttribute('aria-pressed', String(state.enabled));
     }
-    const enabled = !document.body.classList.contains('motion-off');
     if (motion) {
+      const enabled = !document.body.classList.contains('motion-off');
       motion.setAttribute('aria-pressed', String(enabled));
       motion.textContent = enabled ? 'Motion on' : 'Motion off';
     }
     const status = $('#play-status');
-    if (status) status.textContent = playing ? 'From demonstrations to Situation' : 'Paused · inspect any stage';
-  }
-
-  function setPlaying(value) {
-    playing = Boolean(value);
-    document.body.classList.toggle('learning-paused', !playing);
-    if (animationFrame) cancelAnimationFrame(animationFrame);
-    if (playing) animationFrame = requestAnimationFrame(animate);
-    updatePlaybackControls();
+    if (status) status.textContent = playing ? 'Independent loops · explore at your own pace' : !state.enabled ? 'Animations paused' : 'Animations play while learning is in view';
     syncDemoPlayback();
   }
-
-  function replay() {
-    selectedPhase = 0;
-    document.body.classList.remove('motion-off');
-    render(store.current);
-    setPlaying(true);
+  walkthrough = window.WalleLearningWalkthrough.create({root: $('#learning-card'), onState: updatePlaybackControls});
+  function setPlaying(value) {if (value) walkthrough.play(); else walkthrough.pause();}
+  function replay({autoplay=true}={}) {
+    walkthrough.pause();
+    render(store.current, {preservePath: true});
+    $('#mini-episodes').querySelectorAll('video').forEach(video=>{video.currentTime=0;});
+    if(autoplay)walkthrough.play();
   }
-
-  if (play) play.onclick = () => setPlaying(!playing);
+  if (play) play.onclick = () => setPlaying(!walkthrough.state.enabled);
   if (motion) motion.onclick = () => {
     document.body.classList.toggle('motion-off');
-    updatePlaybackControls();
-    syncDemoPlayback();
+    walkthrough.sync();
   };
   $('#replay')?.addEventListener('click', replay);
 
-  store.on(task => { selectedPhase = 0; render(task); });
+  // Graph tabs seek in their own handlers after selection; these controls restart their module.
+  const manualSelector = '[data-path-index],[data-coarse],[data-phase],[data-graph-node],[data-localization-step],[data-localization-sample]';
+  function selectModule(event) {
+    if (event.type === 'keydown' && !['ArrowRight', 'ArrowLeft', 'Home', 'End', 'Enter', ' '].includes(event.key)) return;
+    const control = event.target.closest(manualSelector);
+    if (!control || !$('#learning-card').contains(control)) return;
+    if (control.closest('#skills-module')) return;
+    queueMicrotask(() => walkthrough.restart('analysis'));
+  }
+  $('#learning-card').addEventListener('click', selectModule, true);
+  $('#learning-card').addEventListener('keydown', selectModule, true);
+  $('#skills-module').addEventListener('localization-select', event => {
+    localizationHeld = event.detail.held || false;
+    const button = $('#skills-module [data-localization-play]');
+    if (button) {button.textContent = localizationHeld ? 'Continue' : 'Pause'; button.setAttribute('aria-pressed', String(localizationHeld));}
+    seekLocalization(event.detail.step);
+  });
+  store.on(task => render(task));
   render(store.current);
-  animationFrame = requestAnimationFrame(animate);
   window.addEventListener('resize', connect);
-  document.addEventListener('visibilitychange', () => syncDemoPlayback());
-  window.addEventListener('scroll', () => syncDemoPlayback(), {passive: true});
-  window.WalleCanvas = { render, connect, replay, animate: () => {}, setPlaying };
+  window.WalleCanvas = {render, connect, replay, setPlaying, setNavigationActive(value) {walkthrough.suspend(value);}, get walkthrough() {return walkthrough.state;}};
 })();

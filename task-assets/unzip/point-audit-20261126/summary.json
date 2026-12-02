@@ -1,0 +1,197 @@
+{
+  "reports": {
+    "zipper_otherbranch_published": {
+      "weights": "yolo.pt",
+      "weights_sha256": "6a7dc42239f7bbde27171fc2f5b107fc31c4085e2c8c5787980801a894b9a514",
+      "metrics": {
+        "val": {
+          "count": 5,
+          "metrics/point_mean_px640": 729.3548571170109,
+          "metrics/point_median_px640": 905.0966799187809,
+          "metrics/point_p90_px640": 905.0966799187809,
+          "metrics/point_missing_rate": 0.8,
+          "metrics/point_pck5": 0.0,
+          "metrics/point_pck10": 0.0,
+          "metrics/point_pck20": 0.0,
+          "fitness": 0.013525305073389667,
+          "detected_mean_px640": 26.387565909930906
+        },
+        "test": {
+          "count": 5,
+          "metrics/point_mean_px640": 550.7292694917988,
+          "metrics/point_median_px640": 905.0966799187809,
+          "metrics/point_p90_px640": 905.0966799187809,
+          "metrics/point_missing_rate": 0.6,
+          "metrics/point_pck5": 0.0,
+          "metrics/point_pck10": 0.0,
+          "metrics/point_pck20": 0.2,
+          "fitness": 0.017833918334712966,
+          "detected_mean_px640": 19.17815385132564
+        }
+      }
+    },
+    "zipper_retrained": {
+      "weights": "best.pt",
+      "weights_sha256": "5df06079fb5492b753bba0ee995983c1474ba3249bed5d4404c9e0da2b778080",
+      "metrics": {
+        "val": {
+          "count": 5,
+          "metrics/point_mean_px640": 4.685371148014306,
+          "metrics/point_median_px640": 4.96662677541032,
+          "metrics/point_p90_px640": 7.62124007313651,
+          "metrics/point_missing_rate": 0.0,
+          "metrics/point_pck5": 0.6,
+          "metrics/point_pck10": 1.0,
+          "metrics/point_pck20": 1.0,
+          "fitness": 0.6809497628088316,
+          "detected_mean_px640": 4.685371148014306
+        },
+        "test": {
+          "count": 5,
+          "metrics/point_mean_px640": 7.099666182922691,
+          "metrics/point_median_px640": 5.732439239052188,
+          "metrics/point_p90_px640": 11.100195030151667,
+          "metrics/point_missing_rate": 0.0,
+          "metrics/point_pck5": 0.4,
+          "metrics/point_pck10": 0.8,
+          "metrics/point_pck20": 1.0,
+          "fitness": 0.5848067379225756,
+          "detected_mean_px640": 7.099666182922691
+        }
+      }
+    },
+    "zipper_published": {
+      "weights": "yolo.pt",
+      "weights_sha256": "6a7dc42239f7bbde27171fc2f5b107fc31c4085e2c8c5787980801a894b9a514",
+      "metrics": {
+        "val": {
+          "count": 5,
+          "metrics/point_mean_px640": 208.79733847743677,
+          "metrics/point_median_px640": 49.63171010215547,
+          "metrics/point_p90_px640": 567.3642819950526,
+          "metrics/point_missing_rate": 0.2,
+          "metrics/point_pck5": 0.0,
+          "metrics/point_pck10": 0.2,
+          "metrics/point_pck20": 0.2,
+          "fitness": 0.045704395078970485,
+          "detected_mean_px640": 34.72250311710074
+        },
+        "test": {
+          "count": 5,
+          "metrics/point_mean_px640": 548.6625071194932,
+          "metrics/point_median_px640": 905.0966799187809,
+          "metrics/point_p90_px640": 905.0966799187809,
+          "metrics/point_missing_rate": 0.6,
+          "metrics/point_pck5": 0.2,
+          "metrics/point_pck10": 0.2,
+          "metrics/point_pck20": 0.2,
+          "fitness": 0.017899894610004827,
+          "detected_mean_px640": 14.011247920561521
+        }
+      }
+    },
+    "zipper_otherbranch_retrained": {
+      "weights": "best.pt",
+      "weights_sha256": "5df06079fb5492b753bba0ee995983c1474ba3249bed5d4404c9e0da2b778080",
+      "metrics": {
+        "val": {
+          "count": 5,
+          "metrics/point_mean_px640": 13.026834908465608,
+          "metrics/point_median_px640": 12.775665727930754,
+          "metrics/point_p90_px640": 14.733217634141127,
+          "metrics/point_missing_rate": 0.0,
+          "metrics/point_pck5": 0.0,
+          "metrics/point_pck10": 0.0,
+          "metrics/point_pck20": 1.0,
+          "fitness": 0.4342759237103659,
+          "detected_mean_px640": 13.026834908465608
+        },
+        "test": {
+          "count": 5,
+          "metrics/point_mean_px640": 11.089201548202492,
+          "metrics/point_median_px640": 12.061335536229668,
+          "metrics/point_p90_px640": 13.105728526421856,
+          "metrics/point_missing_rate": 0.0,
+          "metrics/point_pck5": 0.0,
+          "metrics/point_pck10": 0.4,
+          "metrics/point_pck20": 1.0,
+          "fitness": 0.4741763208599206,
+          "detected_mean_px640": 11.089201548202492
+        }
+      }
+    },
+    "left_original": {
+      "weights": "best.pt",
+      "weights_sha256": "7dca7a121fd434707a4b9d40a2e8bb4686b11fb53e3db1cadcf18651d1510623",
+      "metrics": {
+        "val": {
+          "count": 10,
+          "metrics/point_mean_px640": 6.585866492853934,
+          "metrics/point_median_px640": 5.82688012886959,
+          "metrics/point_p90_px640": 12.153188378997065,
+          "metrics/point_missing_rate": 0.0,
+          "metrics/point_pck5": 0.4,
+          "metrics/point_pck10": 0.8,
+          "metrics/point_pck20": 1.0,
+          "fitness": 0.602922976879654,
+          "detected_mean_px640": 6.585866492853934
+        },
+        "test": {
+          "count": 10,
+          "metrics/point_mean_px640": 10.411690138963815,
+          "metrics/point_median_px640": 11.216235773692985,
+          "metrics/point_p90_px640": 17.444534999960972,
+          "metrics/point_missing_rate": 0.0,
+          "metrics/point_pck5": 0.2,
+          "metrics/point_pck10": 0.4,
+          "metrics/point_pck20": 1.0,
+          "fitness": 0.48991533439511853,
+          "detected_mean_px640": 10.411690138963815
+        }
+      }
+    },
+    "left_published": {
+      "weights": "yolo.pt",
+      "weights_sha256": "6a7dc42239f7bbde27171fc2f5b107fc31c4085e2c8c5787980801a894b9a514",
+      "metrics": {
+        "val": {
+          "count": 10,
+          "metrics/point_mean_px640": 905.0966799187809,
+          "metrics/point_median_px640": 905.0966799187809,
+          "metrics/point_p90_px640": 905.0966799187809,
+          "metrics/point_missing_rate": 1.0,
+          "metrics/point_pck5": 0.0,
+          "metrics/point_pck10": 0.0,
+          "metrics/point_pck20": 0.0,
+          "fitness": 0.010927807104367974,
+          "detected_mean_px640": null
+        },
+        "test": {
+          "count": 10,
+          "metrics/point_mean_px640": 905.0966799187809,
+          "metrics/point_median_px640": 905.0966799187809,
+          "metrics/point_p90_px640": 905.0966799187809,
+          "metrics/point_missing_rate": 1.0,
+          "metrics/point_pck5": 0.0,
+          "metrics/point_pck10": 0.0,
+          "metrics/point_pck20": 0.0,
+          "fitness": 0.010927807104367974,
+          "detected_mean_px640": null
+        }
+      }
+    }
+  },
+  "provenance": {
+    "source": "localization",
+    "target": "phase_e71e3c9c78e12b25cdbd",
+    "point_labels": "unchanged projected operation points",
+    "split_source": "comparison/episode_splits.json",
+    "support_policy": "SAM box union operation point, 32px padding, minimum side 128px",
+    "test_used_for_training": false
+  },
+  "limitations": [
+    "Distances are to existing projected labels, not manually verified visible zipper points.",
+    "Only 5 held-out test examples per zipper branch.",
+    "No published model or robot runtime was changed."
+  ]
+}

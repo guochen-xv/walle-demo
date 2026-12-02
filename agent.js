@@ -153,6 +153,9 @@
     const completed = new Set();
     let index = 0;
     let playing = false;
+    let viewportObserver;
+    let inViewport = false;
+    let viewportActive = false;
     let walkthrough = false;
     let mode = 'preview';
     let pendingTime = 0;
@@ -332,6 +335,7 @@
     }
 
     async function playClip() {
+      if (!playing) return;
       const request = ++playRequest;
       try {
         await video.play();
@@ -486,6 +490,7 @@
     }
 
     dispose = () => {
+      viewportObserver?.disconnect();
       ++playRequest;
       clearTimeout(stageTimer);
       cancelAnimationFrame(progressFrame);
@@ -513,27 +518,27 @@
       selectPhase(0, {autoplay: !decision});
       if (decision) beginDecision(decision, () => selectPhase(0, {autoplay: true}));
     }
-    if (video) {
-      play.onclick = () => {
-        if (playing) {
-          pausePlayback();
-        } else if (mode === 'preview' || mode === 'complete') {
-          startTask();
-        } else if (video.error) {
-          selectPhase(index, {autoplay: true, time: pendingTime ?? video.currentTime});
-        } else {
-          playing = true;
-          status.textContent = '';
-          // Navigation may still be loading its requested frame.
-          if (!onPositioned && (mode === 'branch' || pendingTime === null)) {
-            if (mode === 'observe') observe();
-            else if (mode === 'verify') advanceVerification();
-            else if (mode === 'branch') advanceDecision();
-            else playClip();
-          }
-          updateStatus();
+    function resumePlayback() {
+      if (!video || playing) return;
+      if (mode === 'preview' || mode === 'complete') {
+        startTask();
+      } else if (video.error) {
+        selectPhase(index, {autoplay: true, time: pendingTime ?? video.currentTime});
+      } else {
+        playing = true;
+        status.textContent = '';
+        // Navigation may still be loading its requested frame.
+        if (!onPositioned && (mode === 'branch' || pendingTime === null)) {
+          if (mode === 'observe') observe();
+          else if (mode === 'verify') advanceVerification();
+          else if (mode === 'branch') advanceDecision();
+          else playClip();
         }
-      };
+        updateStatus();
+      }
+    }
+    if (video) {
+      play.onclick = () => playing ? pausePlayback() : resumePlayback();
       replay.onclick = startTask;
       speedSelect.onchange = () => {
         speed = Number(speedSelect.value);
@@ -609,6 +614,21 @@
       button.onclick = () => jumpToDecision(decisions.find(item => item.id === (button.dataset.agDecision ?? button.dataset.agDecisionRef)));
     });
     selectPhase(0, {preview: true});
+    if (video) {
+      const syncViewport = () => {
+        const active = inViewport && !document.hidden;
+        if (active === viewportActive) return;
+        viewportActive = active;
+        if (active) resumePlayback();
+        else pausePlayback();
+      };
+      viewportObserver = new IntersectionObserver(entries => {
+        inViewport = entries[entries.length - 1].isIntersecting;
+        syncViewport();
+      }, {threshold: 0});
+      viewportObserver.observe(root);
+      document.addEventListener('visibilitychange', syncViewport, {signal: mediaEvents.signal});
+    }
   }
 
   store.on(render);

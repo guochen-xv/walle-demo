@@ -2,8 +2,6 @@
 (() => {
  const pairs=[['learning-card','situation-card','situation'],['situation-card','agent-card','agent']];
  let queued=false;
- // Preserve the shared-clock interface; section bridges are static.
- function animate(){}
  function connect(){pairs.forEach(([from,to,key])=>{
   const a=document.getElementById(from).getBoundingClientRect(),b=document.getElementById(to).getBoundingClientRect(),host=document.querySelector(`[data-method-bridge="${key}"]`),r=host.getBoundingClientRect(),svg=host.querySelector('svg'),x=a.left+a.width/2-r.left,y=a.bottom-r.top,end=b.top-r.top;
   const color=key==='agent'?'#a3835c':'#8066a5';
@@ -13,5 +11,5 @@
  const observer=new ResizeObserver(()=>{if(!queued){queued=true;requestAnimationFrame(()=>{queued=false;connect();});}});
  ['learning-card','situation-card','agent-card'].forEach(id=>observer.observe(document.getElementById(id)));
  window.addEventListener('resize',connect);document.fonts.ready.then(connect);
- window.WalleBridges={animate,connect};
+ window.WalleBridges={connect};
 })();

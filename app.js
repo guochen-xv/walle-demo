@@ -4,15 +4,39 @@
   const $=s=>document.querySelector(s), esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const store=window.WalleTaskStore; if(!store)return;
   const heroScene=$('.hero-scene'), heroPackets=[...document.querySelectorAll('[data-packet]')];
-  const scrollToSection = selector => document.querySelector(selector)?.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth',block:'start'});
+  let cancelNavigation=()=>{};
+  const scrollToSection = selector => {
+    const target=document.querySelector(selector);
+    if(!target)return;
+    cancelNavigation();
+    window.WalleCanvas?.setNavigationActive(true);
+    let settled;
+    const cleanup=()=>{clearTimeout(settled);window.removeEventListener('scroll',onScroll);};
+    const finish=()=>{cleanup();cancelNavigation=()=>{};window.WalleCanvas?.setNavigationActive(false);};
+    const onScroll=()=>{clearTimeout(settled);settled=setTimeout(finish,150);};
+    cancelNavigation=cleanup;
+    window.addEventListener('scroll',onScroll,{passive:true});
+    target.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth',block:'start'});
+    onScroll();
+  };
   const replayWalkthrough = event => {
     event.preventDefault();
+    window.WalleCanvas?.setNavigationActive(true);
     window.WalleCanvas?.replay();
     scrollToSection('#workspace');
   };
   $('#start-tour')?.addEventListener('click', replayWalkthrough);
   $('#closing-replay')?.addEventListener('click', replayWalkthrough);
-  document.querySelectorAll('[data-explore]').forEach(button => button.addEventListener('click', () => scrollToSection('#situation')));
+  // Handle in-page links once: the native anchor jump would cancel smooth scrolling.
+  document.addEventListener('click',event=>{
+    if(event.defaultPrevented||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
+    const link=event.target.closest('a[href^="#"]');
+    const target=link?.getAttribute('href');
+    if(!target||target==='#'||!document.querySelector(target))return;
+    event.preventDefault();
+    if(location.hash!==target)history.pushState(null,'',target);
+    scrollToSection(target);
+  });
   const heroLabels=[['Task structure','Phase contracts','Prepared skills','Object relations','Grasp waypoints','Phase prompts'],['Task context','Phase dependencies','Execution inputs','Completion evidence','Recovery rules','Prepared skills']];
   let heroTime=0, lastHeroTime=0;
   function animateHeroPackets(time){
@@ -122,7 +146,7 @@
     if(!node)return;
     selectedNodeId=id;selectedDetailTab='contract';
     if(Number.isInteger(node.phase))selectedPhase=node.phase;
-    if(!(node.paths||[]).includes(selectedPathId))selectedPathId=(node.paths||[])[0]||null;
+    if(selectedPathId&&!(node.paths||[]).includes(selectedPathId))selectedPathId=(node.paths||[])[0]||null;
     renderSituationDetail(t);
   }
   function drawEdges(t){

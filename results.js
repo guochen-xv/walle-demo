@@ -57,6 +57,31 @@
     {id:'efficiency',label:'Execution efficiency',context:'Six real-robot tasks · lower is better',note:'Ratio of total duration to physical action duration.'}
   ];
 
+  const rotationInterval=4000;
+  let activeView='real';
+  let visible=false, timer=null, started=0, remaining=rotationInterval;
+  const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
+  const canRotate=()=>visible&&!document.hidden&&!reducedMotion.matches;
+  function pauseRotation(){
+    if(timer===null)return;
+    clearTimeout(timer);timer=null;
+    remaining=Math.max(0,remaining-(performance.now()-started));
+  }
+  function syncRotation(){
+    if(!canRotate()){pauseRotation();return;}
+    if(timer!==null)return;
+    started=performance.now();
+    timer=setTimeout(()=>{
+      timer=null;remaining=rotationInterval;
+      render(views[(views.findIndex(view=>view.id===activeView)+1)%views.length].id);
+      syncRotation();
+    },remaining);
+  }
+  function selectView(view){
+    pauseRotation();remaining=rotationInterval;
+    render(view);syncRotation();
+  }
+
   const mean=(rows,key)=>rows.reduce((sum,row)=>sum+row.values[key],0)/rows.length;
   const fmt=(value,decimals=1)=>Number(value).toFixed(decimals).replace(/\.0$/,'');
   const esc=value=>String(value).replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
@@ -64,7 +89,7 @@
 
   function renderTabs(active){
     tabsRoot.innerHTML=views.map(view=>`<button type="button" role="tab" aria-selected="${view.id===active}" aria-controls="results-panel" data-results-view="${view.id}">${view.label}</button>`).join('');
-    tabsRoot.querySelectorAll('button').forEach(button=>button.addEventListener('click',()=>render(button.dataset.resultsView)));
+    tabsRoot.querySelectorAll('button').forEach(button=>button.addEventListener('click',()=>selectView(button.dataset.resultsView)));
   }
 
   function renderHighlights(view){
@@ -118,11 +143,24 @@
 
   function render(view='real'){
     const selected=views.find(item=>item.id===view)||views[0];
+    const changed=selected.id!==activeView;
+    activeView=selected.id;
     renderTabs(selected.id);
     renderHighlights(selected.id);
     viewNote.textContent=selected.note;
     panel.innerHTML={simulation:simulationTable,real:realTable,efficiency:efficiencyTable}[selected.id]();
+    if(changed){
+      window.WalleMotion.enter(highlights);
+      window.WalleMotion.enter(panel);
+    }
   }
 
   render();
+  const observer=new IntersectionObserver(entries=>{
+    visible=entries[entries.length-1].isIntersecting;
+    syncRotation();
+  },{threshold:0});
+  observer.observe(document.querySelector('#results-card'));
+  document.addEventListener('visibilitychange',syncRotation);
+  reducedMotion.addEventListener('change',syncRotation);
 })();

@@ -67,7 +67,7 @@
     return '<div class="situation-action-contract"><aside class="situation-action-info">' + bindingSummary(task, phase, contract) + '</aside>' +
       '<div class="situation-action-reference">' + figure(phase.media.reference || phase.media.main || phase.media.poster, 'Demonstration reference') + '</div><div class="situation-contract-content">' +
       section('Action instruction', phase.prompt) + section('Local goal', contract.goal) +
-      conditions('Entry conditions', [...(contract.requires || []), ...entry]) +
+      conditions('Entry conditions', (contract.requires?.length ? contract.requires : entry).slice(0, 1)) +
       section('Completion check', question(contract.question)) + conditions('Outcome', contract.establishes) +
       conditions('Handoff condition', contract.handoff) + '</div></div>';
   }
@@ -107,8 +107,7 @@
     if (!tabs.some(([id]) => id === activeTab)) activeTab = 'contract';
     const name = isState ? label : title(phase);
     let body = activeTab === 'branches' ? branchPanel(task, decisions) : isState ? stateContract(task, node, data, label) : activeTab === 'evidence' ? actionEvidence(phase, contract) : actionContract(task, phase, node, contract, data.decisions);
-    return '<div class="situation-detail-panel' + (isState ? ' is-state' : '') + '" data-selected-node="' + esc(node.id) + '"><header class="situation-detail-heading"><div><span class="situation-detail-kicker">' + (isState ? 'STATE' : 'PHASE ' + code(phase)) + '</span><h3>' + esc(name) + '</h3></div>' + (isState ? '<span class="situation-state-label">State</span>' : skill(task, phase)) + '</header>' +
-      '<div class="situation-node-paths">' + memberships(task, node.paths || []) + '</div>' +
+    return '<div class="situation-detail-panel' + (isState ? ' is-state' : '') + '" data-selected-node="' + esc(node.id) + '"><header class="situation-detail-heading"><div><span class="situation-detail-kicker">' + (isState ? 'STATE' : 'PHASE ' + code(phase)) + '</span><div class="situation-detail-title"><h3>' + esc(name) + '</h3><div class="situation-node-paths">' + memberships(task, node.paths || []) + '</div></div></div>' + (isState ? '<span class="situation-state-label">State</span>' : skill(task, phase)) + '</header>' +
       (tabs.length > 1 ? '<nav class="situation-detail-tabs" role="tablist" aria-label="Selected node details">' + tabs.map(([id, name]) => '<button type="button" role="tab" id="situation-detail-tab-' + id + '" data-situation-detail-tab="' + id + '" aria-selected="' + (id === activeTab) + '" aria-controls="situation-detail-content">' + name + '</button>').join('') + '</nav>' : '') +
       '<section id="situation-detail-content"' + (tabs.length > 1 ? ' role="tabpanel" aria-labelledby="situation-detail-tab-' + activeTab + '"' : '') + '>' + body + '</section></div>';
   }
